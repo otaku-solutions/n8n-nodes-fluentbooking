@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-19)
 
 Field audit (2026-12-19): every operation's request fields checked against the FluentBooking 2.6.0 docs and the free and Pro plugin source. Fields the API reads that the node didn't expose are added to node version 2.
 
@@ -19,6 +19,7 @@ Field audit (2026-12-19): every operation's request fields checked against the F
 - Availability Schedule > Update: Date Overrides. Before, an update always removed the schedule's overrides.
 - Host > Search Users: Also Include User ID.
 - Coupon > Get and Get Many: Include (calendars and event types list).
+- Codex files give node version 2.0, the default version of both nodes (n8n scan warning).
 
 ## 0.4.0 (2026-12-08)
 
