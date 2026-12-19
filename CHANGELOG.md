@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+Field audit (2026-12-19): every operation's request fields checked against the FluentBooking 2.6.0 docs and the free and Pro plugin source. Fields the API reads that the node didn't expose are added to node version 2.
+
+- Event Type > Create: Color, Buffer Before and After, Time Slot Interval, Minimum Notice and its unit, Booking Window (days ahead, date range or indefinitely).
+- Event Type > Update: Color, Seats Per Time and Show Remaining Seats (FluentBooking requires both to update a group event type), Duration Choices (multiple durations). FluentBooking resets color and multiple durations when they're left out, as it already did.
+- Event Type > Set Availability: Booking Window type and dates, Date Overrides, Same Schedule for All Hosts and Host Schedules (Round Robin and Collective).
+- Event Type > Get: Include (smart codes, settings menu, calendars and event types list).
+- Event Type > Get Booking Page: Duration and Host User ID.
+- Booking > Create: Booking Form Answers (the event type's own form fields; FluentBooking refuses a booking when a required one is missing), Duration, Status (scheduled or pending), Book as Admin, Host User ID (Round Robin) and Recurring Count (Pro; required for recurring event types).
+- Booking > Change Status: Refund Payment and Update All Attendees.
+- Booking > Get Many and Export: Event Kind and Only My Bookings filters.
+- Booking > Get Reschedule Times: Duration and Host User ID.
+- Calendar > Create: Calendar Type (host, team or event), Calendar Title, Team Member User IDs, First Event Kind, Color, Location Heading, Add-Ons to Install (FluentCRM, FluentSMTP, FluentCart, as the onboarding offers).
+- Calendar > Get and Get Many: Include (settings menu and landing page URL on Get, calendars and event types list on Get Many); Get Many also filters by Calendar Type.
+- Calendar > Update Sharing Settings: Calendar Profile (title, time zone, description, avatar, featured image, phone).
+- Availability Schedule > Update: Date Overrides. Before, an update always removed the schedule's overrides.
+- Host > Search Users: Also Include User ID.
+- Coupon > Get and Get Many: Include (calendars and event types list).
+
 ## 0.4.0 (2026-12-08)
 
 Changes asked for by n8n's Creator Portal review.

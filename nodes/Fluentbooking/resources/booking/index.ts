@@ -1,6 +1,7 @@
 import type {
 	IDataObject,
 	IExecuteSingleFunctions,
+	IHttpRequestOptions,
 	INodeExecutionData,
 	INodeProperties,
 	PostReceiveAction,
@@ -155,6 +156,20 @@ const toRescheduleTimeItems: PostReceiveAction = async function (
 	}));
 };
 
+/**
+ * preSend: 'Only My Bookings' (version 2) sends `filters[author]=me`, unless
+ * 'Calendar ID' already set the author to a calendar.
+ */
+const onlyMineFilter: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	if (this.getNode().typeVersion < 2) return requestOptions;
+	const filters = this.getNodeParameter('filters', {}) as IDataObject;
+	if (!filters.onlyMine || filters.calendarId) return requestOptions;
+	return { ...requestOptions, qs: { ...(requestOptions.qs ?? {}), 'filters[author]': 'me' } };
+};
+
 export const bookingOperations: INodeProperties = {
 	displayName: 'Operation',
 	name: 'operation',
@@ -210,6 +225,7 @@ export const bookingOperations: INodeProperties = {
 				method: 'GET',
 				path: '/schedules/export',
 				rootProperty: 'bookings',
+				preSend: [onlyMineFilter],
 			}),
 		},
 		{
@@ -299,6 +315,7 @@ export const bookingOperations: INodeProperties = {
 				path: '/schedules',
 				rootProperty: 'schedules.data',
 				simplifyFields: BOOKING_SIMPLE_FIELDS,
+				preSend: [onlyMineFilter],
 			}),
 		},
 		{
@@ -514,6 +531,53 @@ export const bookingFields: INodeProperties[] = [
 				routing: body('location_description'),
 			},
 			{
+				displayName: 'Book as Admin',
+				name: 'asAdmin',
+				description:
+					"Whether to book as the site's admin rather than as a web visitor. An admin booking of a paid event type needs no payment method, and a recurring one takes 'Recurring Count' even when the count is fixed.",
+				type: 'boolean',
+				default: false,
+				routing: {
+					send: { type: 'body', property: 'source', value: '={{ $value ? "admin" : "web" }}' },
+				},
+			},
+			{
+				displayName: 'Booking Form Answers',
+				name: 'customFields',
+				description:
+					"Answers to the event type's own booking form questions, as JSON keyed by each field's name ('Get Booking Fields' lists them). FluentBooking refuses the booking when a required one is missing.",
+				type: 'json',
+				default: '{}',
+				routing: {
+					send: {
+						type: 'body',
+						property: 'custom_fields',
+						value: '={{ typeof $value === "string" ? JSON.parse($value || "{}") : $value }}',
+					},
+				},
+			},
+			{
+				displayName: 'Duration (Minutes)',
+				name: 'duration',
+				description:
+					'For an event type with several durations: the length the attendee chose. Leave it out for the default.',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 30,
+				routing: body('duration'),
+			},
+			{
+				displayName: 'Host User ID',
+				name: 'hostUserId',
+				description:
+					"For a Round Robin event type: the host (a WordPress user ID) who takes the booking, instead of the next in turn. It must be one of the event type's hosts.",
+				type: 'number',
+				default: 0,
+				routing: {
+					send: { type: 'body', property: 'host_user_id', value: '={{ $value || undefined }}' },
+				},
+			},
+			{
 				displayName: 'Ignore Availability',
 				name: 'ignoreAvailability',
 				description:
@@ -551,12 +615,34 @@ export const bookingFields: INodeProperties[] = [
 				routing: body('phone_number'),
 			},
 			{
+				displayName: 'Recurring Count',
+				name: 'recurringCount',
+				description:
+					'Requires FluentBooking Pro. For a recurring event type: how many times the booking repeats, up to its maximum. FluentBooking requires it for recurring event types.',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 1,
+				routing: body('recurring_count'),
+			},
+			{
 				displayName: 'Source URL',
 				name: 'sourceUrl',
 				description: 'The page the booking came from',
 				type: 'string',
 				default: '',
 				routing: body('source_url'),
+			},
+			{
+				displayName: 'Status',
+				name: 'status',
+				description: 'The status the booking starts with',
+				type: 'options',
+				options: [
+					{ name: 'Pending', value: 'pending', description: 'Waiting for the host to confirm' },
+					{ name: 'Scheduled', value: 'scheduled', description: 'Confirmed' },
+				],
+				default: 'scheduled',
+				routing: body('status'),
 			},
 		],
 	},
@@ -619,6 +705,43 @@ export const bookingFields: INodeProperties[] = [
 		displayOptions: { show: { ...show(['changeStatus']), bookingStatus: ['rejected'] } },
 		routing: body('reject_reason'),
 	},
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'statusOptions',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['changeStatus']) },
+			options: [
+				{
+					displayName: 'Refund Payment',
+					name: 'refundPayment',
+					description:
+						'Whether to refund the payment through its gateway when the booking is cancelled or rejected (FluentBooking Pro payments)',
+					type: 'boolean',
+					default: false,
+					routing: {
+						send: {
+							type: 'body',
+							property: 'refund_payment',
+							value: '={{ $value ? "yes" : "no" }}',
+						},
+					},
+				},
+				{
+					displayName: 'Update All Attendees',
+					name: 'updateAll',
+					description:
+						'Whether marking a group booking completed or no-show changes every attendee of that time, not just this one',
+					type: 'boolean',
+					default: false,
+					routing: body('update_all'),
+				},
+			],
+		},
+		[2],
+	),
 
 	// Update
 	{
@@ -743,6 +866,33 @@ export const bookingFields: INodeProperties[] = [
 				},
 			],
 		},
+		[
+			{
+				displayName: 'Event Kind',
+				name: 'eventKind',
+				description:
+					"Only bookings of this kind of event type. Needs 'Calendar ID' or 'Only My Bookings'.",
+				type: 'options',
+				options: [
+					{ name: 'Collective', value: 'collective' },
+					{ name: 'Group', value: 'group' },
+					{ name: 'Group One-Off', value: 'group_event' },
+					{ name: 'One-Off', value: 'single_event' },
+					{ name: 'One-to-One', value: 'single' },
+					{ name: 'Round Robin', value: 'round_robin' },
+				],
+				default: 'single',
+				routing: query('filters[event_type]'),
+			},
+			{
+				displayName: 'Only My Bookings',
+				name: 'onlyMine',
+				description:
+					"Whether to list only bookings hosted by the user the credential signs in as. 'Calendar ID' takes precedence.",
+				type: 'boolean',
+				default: false,
+			},
+		],
 	),
 
 	// Get Reschedule Times
@@ -776,6 +926,28 @@ export const bookingFields: INodeProperties[] = [
 							'={{ $value ? (String($value).length === 10 ? $value + " 00:00:00" : $value) : undefined }}',
 					},
 				},
+			},
+		],
+		undefined,
+		[
+			{
+				displayName: 'Duration (Minutes)',
+				name: 'duration',
+				description:
+					'For an event type with several durations: list the times for this length instead of the default one',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 30,
+				routing: { send: { type: 'query', property: 'duration' } },
+			},
+			{
+				displayName: 'Host User ID',
+				name: 'hostId',
+				description:
+					'For a Round Robin event type: list only the times this host (a WordPress user ID) is free',
+				type: 'number',
+				default: 0,
+				routing: { send: { type: 'query', property: 'host_id' } },
 			},
 		],
 	),

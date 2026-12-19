@@ -143,6 +143,20 @@ export const hostFields: INodeProperties[] = [
 				},
 			},
 		],
+		undefined,
+		[
+			{
+				displayName: 'Also Include User ID',
+				name: 'selectedId',
+				description:
+					'WordPress user ID of a user to add to the results when the search does not find them, e.g. the host already chosen',
+				type: 'number',
+				default: 0,
+				routing: {
+					send: { type: 'query', property: 'selected_id', value: '={{ $value || undefined }}' },
+				},
+			},
+		],
 	),
 	{
 		displayName: 'Host ID',
