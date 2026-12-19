@@ -39,6 +39,11 @@ export interface OperationSpec {
 	rootProperty?: string;
 	/** Replace the response with `{ deleted: true }`. */
 	deleted?: boolean;
+	/**
+	 * Top-level response keys that an 'Include' option asks for, copied onto the
+	 * record that `rootProperty` unwraps so they aren't lost.
+	 */
+	keepKeys?: string[];
 	/** Fields kept when the 'Simplify' parameter is on. */
 	simplifyFields?: string[];
 	/** Fixed query parameters sent with every request of the operation. */
@@ -152,14 +157,19 @@ export function checkResponse(
 }
 
 /** postReceive factory: returns the record, or one item per record, found at `path`. */
-export function unwrap(path: string): PostReceiveAction {
+export function unwrap(path: string, keepKeys: string[] = []): PostReceiveAction {
 	return async function (
 		this: IExecuteSingleFunctions,
 		items: INodeExecutionData[],
 	): Promise<INodeExecutionData[]> {
-		const value = getPath(items[0]?.json, path);
+		const response = items[0]?.json ?? {};
+		const value = getPath(response, path);
 		if (Array.isArray(value)) return value.map((json) => ({ json: json as IDataObject }));
-		if (value && typeof value === 'object') return [{ json: value as IDataObject }];
+		if (value && typeof value === 'object') {
+			const kept: IDataObject = {};
+			for (const key of keepKeys) if (response[key] !== undefined) kept[key] = response[key];
+			return [{ json: { ...(value as IDataObject), ...kept } }];
+		}
 		return [];
 	};
 }
@@ -167,8 +177,9 @@ export function unwrap(path: string): PostReceiveAction {
 /**
  * postReceive factory for the 'Output' parameter. `fields` is the simplified
  * set; its first entry is the record's ID, which 'Selected Fields' always keeps.
+ * `always` are keys every output mode keeps (extras an 'Include' option asked for).
  */
-export function simplify(fields: string[]): PostReceiveAction {
+export function simplify(fields: string[], always: string[] = []): PostReceiveAction {
 	return async function (
 		this: IExecuteSingleFunctions,
 		items: INodeExecutionData[],
@@ -177,8 +188,8 @@ export function simplify(fields: string[]): PostReceiveAction {
 		if (output === 'raw') return items;
 		const keep =
 			output === 'selected'
-				? [fields[0], ...(this.getNodeParameter('fields', []) as string[])]
-				: fields;
+				? [fields[0], ...(this.getNodeParameter('fields', []) as string[]), ...always]
+				: [...fields, ...always];
 		return items.map((item) => {
 			const json: IDataObject = {};
 			for (const field of keep) {
@@ -223,9 +234,11 @@ export function operationRouting(spec: OperationSpec): INodePropertyOptions['rou
 	if (spec.deleted) {
 		postReceive.push(markDeleted);
 	} else if (spec.rootProperty) {
-		postReceive.push(unwrap(spec.rootProperty));
+		postReceive.push(unwrap(spec.rootProperty, spec.keepKeys));
 	}
-	if (spec.simplifyFields) postReceive.push(simplify(spec.simplifyFields));
+	if (spec.simplifyFields) {
+		postReceive.push(simplify(spec.simplifyFields, spec.keepKeys));
+	}
 	postReceive.push(...(spec.postReceive ?? []));
 
 	return {
@@ -407,15 +420,17 @@ export function forVersion(property: INodeProperties, versions: number[]): INode
  * values; from version 2 they are options of the collection, which keeps
  * each field's routing. `existing` is a collection the operation already
  * had: version 1 keeps it as it was, version 2 adds the fields to it.
+ * `added` are fields that only version 2 has (added after version 1 shipped).
  */
 export function optionalFields(
 	collection: { displayName: string; name: string; show: NonNullable<IDisplayOptions['show']> },
 	fields: INodeProperties[],
 	existing?: INodeProperties,
+	added: INodeProperties[] = [],
 ): INodeProperties[] {
 	const options = [
 		...((existing?.options as INodeProperties[] | undefined) ?? []),
-		...fields.map(({ displayOptions, ...field }) => {
+		...[...fields, ...added].map(({ displayOptions, ...field }) => {
 			// A field shown for fewer operations than the collection keeps that limit.
 			const operations = displayOptions?.show?.operation;
 			const narrower =

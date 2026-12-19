@@ -14,8 +14,12 @@ import {
 	WEEKDAY_OPTIONS,
 } from '../../shared/descriptions';
 import {
+	bookingWindowToBody,
+	dateOverridesToBody,
+	durationChoicesToBody,
 	eventLimitsToBody,
 	flattenSlots,
+	hostSchedulesToBody,
 	jsonToBody,
 	locationToBody,
 	weeklyHoursToBody,
@@ -78,6 +82,54 @@ const EVENT_ALL_FIELDS = [
 	'updated_at',
 	'user_id',
 ];
+
+/** Extras 'Get' can include, which the response carries next to `calendar_event`. */
+const EVENT_INCLUDE_KEYS = ['smart_codes', 'settings_menu', 'calendar_event_lists'];
+
+/** The booking window fields shared by Create and Set Availability (version 2 only). */
+const bookingWindowFields = (operations?: string[], withDays = true): INodeProperties[] =>
+	(<INodeProperties[]>[
+		{
+			displayName: 'Booking Window',
+			name: 'bookingWindow',
+			description: 'How far ahead people can book',
+			type: 'options',
+			options: [
+				{ name: 'Days Ahead', value: 'range_days', description: 'A number of days from today' },
+				{ name: 'Date Range', value: 'range_date_between', description: 'Only between two dates' },
+				{ name: 'Indefinitely', value: 'range_indefinite', description: 'Any date in the future' },
+			],
+			default: 'range_days',
+			...(operations ? { displayOptions: { show: show(operations) } } : {}),
+		},
+		{
+			displayName: 'Booking Window Days',
+			name: 'bookingWindowDays',
+			description: "How many days ahead people can book, with 'Days Ahead'",
+			type: 'number',
+			typeOptions: { minValue: 1 },
+			default: 60,
+			...(operations ? { displayOptions: { show: show(operations) } } : {}),
+		},
+		{
+			displayName: 'Window Start',
+			name: 'bookingWindowStart',
+			description: "The first bookable date, with 'Date Range'",
+			type: 'string',
+			default: '',
+			placeholder: 'e.g. 2027-01-01',
+			...(operations ? { displayOptions: { show: show(operations) } } : {}),
+		},
+		{
+			displayName: 'Window End',
+			name: 'bookingWindowEnd',
+			description: "The last bookable date, with 'Date Range'",
+			type: 'string',
+			default: '',
+			placeholder: 'e.g. 2027-03-31',
+			...(operations ? { displayOptions: { show: show(operations) } } : {}),
+		},
+	]).filter((field) => withDays || field.name !== 'bookingWindowDays');
 
 /** Periods for booking limits (FluentBooking 2.6.0 UI). */
 const LIMIT_UNIT_OPTIONS = [
@@ -188,6 +240,7 @@ export const eventTypeOperations: INodeProperties = {
 						settings: { schedule_type: 'weekly_schedules', weekly_schedules: {} },
 					}),
 					locationToBody('location_settings'),
+					bookingWindowToBody('additionalFields', 'settings'),
 				],
 			}),
 		},
@@ -211,6 +264,7 @@ export const eventTypeOperations: INodeProperties = {
 				method: 'GET',
 				path: '/calendars/{calendarId}/events/{eventId}',
 				rootProperty: 'calendar_event',
+				keepKeys: EVENT_INCLUDE_KEYS,
 				simplifyFields: EVENT_SIMPLE_FIELDS,
 			}),
 		},
@@ -353,7 +407,12 @@ export const eventTypeOperations: INodeProperties = {
 				path: '/calendars/{calendarId}/events/{eventId}/availability',
 				rootProperty: 'event',
 				simplifyFields: EVENT_SIMPLE_FIELDS,
-				preSend: [addToBody({ schedule_type: 'weekly_schedules', range_type: 'range_days' })],
+				preSend: [
+					addToBody({ schedule_type: 'weekly_schedules', range_type: 'range_days' }),
+					bookingWindowToBody('options', ''),
+					dateOverridesToBody('options', 'date_overrides'),
+					hostSchedulesToBody,
+				],
 			}),
 		},
 		{
@@ -420,7 +479,7 @@ export const eventTypeOperations: INodeProperties = {
 				path: '/calendars/{calendarId}/events/{eventId}/details',
 				rootProperty: 'event',
 				simplifyFields: EVENT_SIMPLE_FIELDS,
-				preSend: [locationToBody('location_settings')],
+				preSend: [locationToBody('location_settings'), durationChoicesToBody],
 			}),
 		},
 		{
@@ -833,6 +892,123 @@ export const eventTypeFields: INodeProperties[] = [
 				routing: body('description'),
 			},
 		],
+		undefined,
+		[
+			{
+				displayName: 'Color',
+				name: 'color',
+				description:
+					"The event type's color in FluentBooking. On Update, leaving it out sets FluentBooking's default blue.",
+				type: 'color',
+				default: '#0099ff',
+				displayOptions: { show: show(withLocation) },
+				routing: body('color_schema'),
+			},
+			{
+				displayName: 'Seats Per Time',
+				name: 'maxBookPerSlot',
+				description:
+					'How many attendees can book the same time. FluentBooking requires it to update a group event type.',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 5,
+				displayOptions: { show: show(['update']) },
+				routing: body('max_book_per_slot'),
+			},
+			{
+				displayName: 'Show Remaining Seats',
+				name: 'isDisplaySpots',
+				description:
+					'Whether the booking page shows how many seats are left. FluentBooking requires it to update a group event type.',
+				type: 'boolean',
+				default: false,
+				displayOptions: { show: show(['update']) },
+				routing: body('is_display_spots'),
+			},
+			{
+				displayName: 'Duration Choices (Minutes)',
+				name: 'durationChoices',
+				description:
+					"Lengths attendees can pick from, separated by commas. 'Duration' is the default choice. Leaving it out turns multiple durations off.",
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 15, 30, 60',
+				displayOptions: { show: show(['update']) },
+			},
+			{
+				displayName: 'Buffer Before (Minutes)',
+				name: 'bufferBefore',
+				description: 'Free time kept before each meeting',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 0,
+				displayOptions: { show: show(['create']) },
+				routing: {
+					send: {
+						type: 'body',
+						property: 'settings.buffer_time_before',
+						value: '={{ String($value) }}',
+					},
+				},
+			},
+			{
+				displayName: 'Buffer After (Minutes)',
+				name: 'bufferAfter',
+				description: 'Free time kept after each meeting',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 0,
+				displayOptions: { show: show(['create']) },
+				routing: {
+					send: {
+						type: 'body',
+						property: 'settings.buffer_time_after',
+						value: '={{ String($value) }}',
+					},
+				},
+			},
+			{
+				displayName: 'Time Slot Interval (Minutes)',
+				name: 'slotInterval',
+				description: 'Minutes between the start times offered. 0 uses the event length.',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 0,
+				displayOptions: { show: show(['create']) },
+				routing: {
+					send: {
+						type: 'body',
+						property: 'settings.slot_interval',
+						value: '={{ $value ? String($value) : "" }}',
+					},
+				},
+			},
+			{
+				displayName: 'Minimum Notice',
+				name: 'minimumNotice',
+				description:
+					"How far ahead people must book, in 'Minimum Notice Unit'. FluentBooking's default is 4.",
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 4,
+				displayOptions: { show: show(['create']) },
+				routing: body('settings.schedule_conditions.value'),
+			},
+			{
+				displayName: 'Minimum Notice Unit',
+				name: 'minimumNoticeUnit',
+				type: 'options',
+				options: [
+					{ name: 'Days', value: 'days' },
+					{ name: 'Hours', value: 'hours' },
+					{ name: 'Minutes', value: 'minutes' },
+				],
+				default: 'hours',
+				displayOptions: { show: show(['create']) },
+				routing: body('settings.schedule_conditions.unit'),
+			},
+			...bookingWindowFields(['create']),
+		],
 	),
 	{
 		displayName: 'Location',
@@ -993,6 +1169,98 @@ export const eventTypeFields: INodeProperties[] = [
 		displayOptions: { show: show(['setAvailability']) },
 		routing: body('range_days'),
 	},
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['setAvailability']) },
+			options: (<INodeProperties[]>[
+				...bookingWindowFields(undefined, false),
+				{
+					displayName: 'Date Overrides',
+					name: 'dateOverrides',
+					description:
+						"Hours that replace the weekly hours on given dates, in the calendar's time zone, with 'Custom Hours'. Several rows with one date give several ranges that day. Overrides left out are removed.",
+					type: 'fixedCollection',
+					typeOptions: { multipleValues: true },
+					placeholder: 'Add Date Override',
+					default: {},
+					options: [
+						{
+							displayName: 'Override',
+							name: 'override',
+							values: [
+								{
+									displayName: 'Date',
+									name: 'date',
+									type: 'string',
+									default: '',
+									placeholder: 'e.g. 2026-12-24',
+								},
+								{
+									displayName: 'Start Time',
+									name: 'startTime',
+									type: 'string',
+									default: '09:00',
+									placeholder: 'e.g. 09:00',
+								},
+								{
+									displayName: 'End Time',
+									name: 'endTime',
+									type: 'string',
+									default: '12:00',
+									placeholder: 'e.g. 12:00',
+								},
+							],
+						},
+					],
+				},
+				{
+					displayName: 'Host Schedules',
+					name: 'hostSchedules',
+					description:
+						"For Round Robin and Collective event types: the availability schedule each host uses, when 'Same Schedule for All Hosts' is off",
+					type: 'fixedCollection',
+					typeOptions: { multipleValues: true },
+					placeholder: 'Add Host Schedule',
+					default: {},
+					options: [
+						{
+							displayName: 'Schedule',
+							name: 'schedule',
+							values: [
+								{
+									displayName: 'Host User ID',
+									name: 'hostId',
+									type: 'number',
+									default: 0,
+								},
+								{
+									displayName: 'Availability Schedule ID',
+									name: 'scheduleId',
+									type: 'number',
+									default: 0,
+								},
+							],
+						},
+					],
+				},
+				{
+					displayName: 'Same Schedule for All Hosts',
+					name: 'commonSchedule',
+					description:
+						'Whether every host of a Round Robin or Collective event type uses the availability chosen above',
+					type: 'boolean',
+					default: false,
+					routing: body('common_schedule'),
+				},
+			]).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+		},
+		[2],
+	),
 
 	// Get Available Times
 	...optionalFields(
@@ -1031,6 +1299,71 @@ export const eventTypeFields: INodeProperties[] = [
 				},
 			},
 		],
+		undefined,
+		[
+			{
+				displayName: 'Duration (Minutes)',
+				name: 'duration',
+				description:
+					'For an event type with several durations: list the times for this length instead of the default one',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 30,
+				displayOptions: { show: show(['getBookingPage']) },
+				routing: { send: { type: 'query', property: 'duration' } },
+			},
+			{
+				displayName: 'Host User ID',
+				name: 'hostId',
+				description:
+					'For a Round Robin event type: list only the times this host (a WordPress user ID) is free',
+				type: 'number',
+				default: 0,
+				displayOptions: { show: show(['getBookingPage']) },
+				routing: { send: { type: 'query', property: 'host_id' } },
+			},
+		],
+	),
+
+	// Get
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['get']) },
+			options: [
+				{
+					displayName: 'Include',
+					name: 'include',
+					description: 'Extras to return with the event type, each under its own key',
+					type: 'multiOptions',
+					options: [
+						{
+							name: 'Calendars and Event Types List',
+							value: 'calendar_event_lists',
+							description: 'Every calendar with its event types, by title (calendar_event_lists)',
+						},
+						{
+							name: 'Settings Menu',
+							value: 'settings_menu',
+							description:
+								"The event type's settings pages in the FluentBooking admin (settings_menu)",
+						},
+						{
+							name: 'Smart Codes',
+							value: 'smart_codes',
+							description: 'The placeholders emails and fields can use (smart_codes)',
+						},
+					],
+					default: [],
+					routing: { send: { type: 'query', property: 'with' } },
+				},
+			],
+		},
+		[2],
 	),
 
 	...eventTypeProFields,

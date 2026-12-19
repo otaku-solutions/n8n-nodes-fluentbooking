@@ -293,3 +293,119 @@ export const eventLimitsToBody: PreSendAction = async function (
 	};
 	return withBody(requestOptions, 'settings', settings);
 };
+
+/** Reads a version 2 collection's values as an object. */
+function collectionValues(context: IExecuteSingleFunctions, collection: string): IDataObject {
+	return (context.getNodeParameter(collection, {}) ?? {}) as IDataObject;
+}
+
+/**
+ * preSend factory: the booking window fields of a collection, as FluentBooking's
+ * `range_type`, `range_days` and `range_date_between` under `path` ('' for the
+ * body root). Nothing is sent when 'Booking Window' isn't set.
+ */
+export function bookingWindowToBody(collection: string, path: string): PreSendAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> {
+		const values = collectionValues(this, collection);
+		const rangeType = values.bookingWindow as string | undefined;
+		if (!rangeType) return requestOptions;
+		const at = (key: string) => (path ? `${path}.${key}` : key);
+		let options = withBody(requestOptions, at('range_type'), rangeType);
+		if (rangeType === 'range_days' && values.bookingWindowDays !== undefined) {
+			options = withBody(options, at('range_days'), Number(values.bookingWindowDays));
+		}
+		if (rangeType === 'range_date_between') {
+			const start = String(values.bookingWindowStart ?? '').trim();
+			const end = String(values.bookingWindowEnd ?? '').trim();
+			if (!start || !end) {
+				throw new NodeOperationError(
+					this.getNode(),
+					"A 'Date Range' booking window needs both 'Window Start' and 'Window End'",
+					{ itemIndex: itemIndexOf(this) },
+				);
+			}
+			options = withBody(options, at('range_date_between'), [start, end]);
+		}
+		return options;
+	};
+}
+
+interface OverrideRow {
+	date?: string;
+	startTime?: string;
+	endTime?: string;
+}
+
+/**
+ * preSend factory: date override rows (date, start, end) as FluentBooking's
+ * `{ "2026-12-24": [{ start, end }] }`, under `path`. Several rows with one
+ * date become several time ranges on that date.
+ */
+export function dateOverridesToBody(collection: string, path: string): PreSendAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> {
+		const rows = ((collectionValues(this, collection).dateOverrides as IDataObject | undefined)
+			?.override ?? []) as OverrideRow[];
+		if (!rows.length) return requestOptions;
+		const overrides: Record<string, Array<{ start: string; end: string }>> = {};
+		for (const row of rows) {
+			const date = String(row.date ?? '')
+				.trim()
+				.slice(0, 10);
+			const start = clockTime(row.startTime);
+			const end = clockTime(row.endTime);
+			if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !start || !end) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Each date override needs a date (YYYY-MM-DD) and a start and end time (HH:MM)',
+					{ itemIndex: itemIndexOf(this) },
+				);
+			}
+			(overrides[date] ??= []).push({ start, end });
+		}
+		return withBody(requestOptions, path, overrides);
+	};
+}
+
+/**
+ * preSend: 'Duration Choices' as an event type's `multi_duration`. The update
+ * route resets the setting when it's left out, so it's only sent when set.
+ */
+export const durationChoicesToBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const raw = collectionValues(this, 'additionalFields').durationChoices;
+	if (raw === undefined || String(raw).trim() === '') return requestOptions;
+	const choices = String(raw)
+		.split(',')
+		.map((value) => value.trim())
+		.filter((value) => /^\d+$/.test(value));
+	if (!choices.length) return requestOptions;
+	const duration = String(this.getNodeParameter('eventDuration', choices[0]));
+	return withBody(requestOptions, 'multi_duration', {
+		enabled: true,
+		default_duration: choices.includes(duration) ? duration : choices[0],
+		available_durations: choices,
+	});
+};
+
+/** preSend: 'Host Schedules' rows as `hosts_schedules` (host user ID → schedule ID). */
+export const hostSchedulesToBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const rows = ((collectionValues(this, 'options').hostSchedules as IDataObject | undefined)
+		?.schedule ?? []) as Array<{ hostId?: number; scheduleId?: number }>;
+	const map: IDataObject = {};
+	for (const row of rows) {
+		if (row.hostId && row.scheduleId) map[String(row.hostId)] = Number(row.scheduleId);
+	}
+	if (!Object.keys(map).length) return requestOptions;
+	return withBody(requestOptions, 'hosts_schedules', map);
+};
