@@ -41,7 +41,7 @@ export interface OperationSpec {
 	deleted?: boolean;
 	/**
 	 * Top-level response keys that an 'Include' option asks for, copied onto the
-	 * record that `rootProperty` unwraps so they aren't lost.
+	 * record (or each record of a list) that `rootProperty` unwraps so they aren't lost.
 	 */
 	keepKeys?: string[];
 	/** Fields kept when the 'Simplify' parameter is on. */
@@ -164,10 +164,12 @@ export function unwrap(path: string, keepKeys: string[] = []): PostReceiveAction
 	): Promise<INodeExecutionData[]> {
 		const response = items[0]?.json ?? {};
 		const value = getPath(response, path);
-		if (Array.isArray(value)) return value.map((json) => ({ json: json as IDataObject }));
+		const kept: IDataObject = {};
+		for (const key of keepKeys) if (response[key] !== undefined) kept[key] = response[key];
+		if (Array.isArray(value)) {
+			return value.map((json) => ({ json: { ...(json as IDataObject), ...kept } }));
+		}
 		if (value && typeof value === 'object') {
-			const kept: IDataObject = {};
-			for (const key of keepKeys) if (response[key] !== undefined) kept[key] = response[key];
 			return [{ json: { ...(value as IDataObject), ...kept } }];
 		}
 		return [];
@@ -378,6 +380,22 @@ export function addToBody(values: IDataObject): PreSendAction {
 		return {
 			...requestOptions,
 			body: deepMerge((requestOptions.body as IDataObject) ?? {}, values),
+		};
+	};
+}
+
+/**
+ * preSend factory: like `addToBody`, but values that parameters already put
+ * in the body win, so the fixed values are only defaults.
+ */
+export function addDefaultsToBody(values: IDataObject): PreSendAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> {
+		return {
+			...requestOptions,
+			body: deepMerge(values, (requestOptions.body as IDataObject) ?? {}),
 		};
 	};
 }

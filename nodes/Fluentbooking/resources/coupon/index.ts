@@ -1,5 +1,5 @@
 import type { INodeProperties } from 'n8n-workflow';
-import { getManyFields, operationRouting, optionalFields } from '../../shared/routing';
+import { forVersion, getManyFields, operationRouting, optionalFields } from '../../shared/routing';
 
 /**
  * Discount codes for paid event types (FluentBooking Pro). The Coupon add-on
@@ -63,6 +63,7 @@ export const couponOperations: INodeProperties = {
 				path: '/coupons/{couponId}',
 				pro: true,
 				rootProperty: 'coupon',
+				keepKeys: ['event_lists'],
 			}),
 		},
 		{
@@ -86,6 +87,7 @@ export const couponOperations: INodeProperties = {
 				path: '/coupons',
 				pro: true,
 				rootProperty: 'coupons',
+				keepKeys: ['event_lists'],
 			}),
 		},
 		{
@@ -324,4 +326,34 @@ export const couponFields: INodeProperties[] = [
 		],
 	},
 	...getManyFields(show(['getAll'])),
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['get', 'getAll']) },
+			options: [
+				{
+					displayName: 'Include',
+					name: 'include',
+					description:
+						'Extras to return with the coupon, each under its own key. With Get Many, each item carries them.',
+					type: 'multiOptions',
+					options: [
+						{
+							name: 'Calendars and Event Types List',
+							value: 'event_lists',
+							description:
+								'Every calendar with its event types, by title, to pick the event types a coupon applies to (event_lists)',
+						},
+					],
+					default: [],
+					routing: { send: { type: 'query', property: 'with' } },
+				},
+			],
+		},
+		[2],
+	),
 ];

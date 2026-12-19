@@ -6,8 +6,9 @@ import type {
 	PostReceiveAction,
 } from 'n8n-workflow';
 import { scheduleLocator, WEEKDAY_OPTIONS } from '../../shared/descriptions';
-import { weeklyHoursToBody } from '../../shared/fluentbooking';
+import { dateOverridesToBody, weeklyHoursToBody } from '../../shared/fluentbooking';
 import {
+	forVersion,
 	getManyFields,
 	operationRouting,
 	outputFields,
@@ -164,12 +165,15 @@ export const availabilityScheduleOperations: INodeProperties = {
 			value: 'update',
 			action: 'Update availability schedule',
 			description:
-				"Replace a schedule's time zone and weekly hours. Date overrides on the schedule are removed.",
+				"Replace a schedule's time zone, weekly hours and date overrides. Overrides not given in Options are removed.",
 			routing: operationRouting({
 				method: 'POST',
 				path: '/availability/{scheduleId}',
 				rootProperty: 'schedule',
-				preSend: [weeklyHoursToBody('schedule.settings.weekly_schedules')],
+				preSend: [
+					weeklyHoursToBody('schedule.settings.weekly_schedules'),
+					dateOverridesToBody('options', 'schedule.settings.date_overrides'),
+				],
 				postReceive: [asSchedule],
 			}),
 		},
@@ -256,6 +260,59 @@ export const availabilityScheduleFields: INodeProperties[] = [
 		placeholder: 'e.g. 17:00',
 		displayOptions: { show: show(['update']) },
 	},
+
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['update']) },
+			options: [
+				{
+					displayName: 'Date Overrides',
+					name: 'dateOverrides',
+					description:
+						"Hours that replace the weekly hours on given dates, in the schedule's time zone. Several rows with one date give several ranges that day. Overrides left out are removed.",
+					type: 'fixedCollection',
+					typeOptions: { multipleValues: true },
+					placeholder: 'Add Date Override',
+					default: {},
+					options: [
+						{
+							displayName: 'Override',
+							name: 'override',
+							values: [
+								{
+									displayName: 'Date',
+									name: 'date',
+									type: 'string',
+									default: '',
+									placeholder: 'e.g. 2026-12-24',
+								},
+								{
+									displayName: 'Start Time',
+									name: 'startTime',
+									type: 'string',
+									default: '09:00',
+									placeholder: 'e.g. 09:00',
+								},
+								{
+									displayName: 'End Time',
+									name: 'endTime',
+									type: 'string',
+									default: '12:00',
+									placeholder: 'e.g. 12:00',
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		[2],
+	),
 
 	// Get Many
 	...getManyFields(show(['getAll'])),

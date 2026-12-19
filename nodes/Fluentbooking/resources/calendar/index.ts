@@ -1,8 +1,14 @@
 import type { INodeProperties } from 'n8n-workflow';
 import { calendarLocator, LOCATION_OPTIONS, WEEKDAY_OPTIONS } from '../../shared/descriptions';
-import { locationToBody, weeklyHoursToBody } from '../../shared/fluentbooking';
 import {
-	addToBody,
+	checkCalendarProfile,
+	checkCalendarType,
+	locationToBody,
+	weeklyHoursToBody,
+} from '../../shared/fluentbooking';
+import {
+	addDefaultsToBody,
+	forVersion,
 	getManyFields,
 	operationRouting,
 	outputFields,
@@ -61,6 +67,13 @@ const EVENT_KIND_OPTIONS = [
 	{ name: 'Single Event', value: 'single_event' },
 ];
 
+/** Calendar kinds (`CalendarController::createCalendar`, 2.6.0). */
+const CALENDAR_TYPE_OPTIONS = [
+	{ name: 'Event', value: 'event', description: 'A calendar for standalone events' },
+	{ name: 'Host', value: 'simple', description: "One WordPress user's own booking page" },
+	{ name: 'Team', value: 'team', description: 'A booking page shared by several hosts' },
+];
+
 const show = (operation: string[]) => ({ resource: ['calendar'], operation });
 
 export const calendarOperations: INodeProperties = {
@@ -88,7 +101,7 @@ export const calendarOperations: INodeProperties = {
 				method: 'POST',
 				path: '/calendars',
 				preSend: [
-					addToBody({
+					addDefaultsToBody({
 						calendar: {
 							type: 'simple',
 							slot: {
@@ -98,6 +111,7 @@ export const calendarOperations: INodeProperties = {
 							},
 						},
 					}),
+					checkCalendarType,
 					weeklyHoursToBody('calendar.slot.weekly_schedules'),
 					locationToBody('calendar.slot.location_settings'),
 				],
@@ -123,6 +137,7 @@ export const calendarOperations: INodeProperties = {
 				method: 'GET',
 				path: '/calendars/{calendarId}',
 				rootProperty: 'calendar',
+				keepKeys: ['settings_menu', 'public_url'],
 				simplifyFields: CALENDAR_SIMPLE_FIELDS,
 			}),
 		},
@@ -159,6 +174,7 @@ export const calendarOperations: INodeProperties = {
 				method: 'GET',
 				path: '/calendars',
 				rootProperty: 'calendars.data',
+				keepKeys: ['calendar_event_lists'],
 				simplifyFields: CALENDAR_SIMPLE_FIELDS,
 			}),
 		},
@@ -205,6 +221,7 @@ export const calendarOperations: INodeProperties = {
 			routing: operationRouting({
 				method: 'POST',
 				path: '/calendars/{calendarId}/sharing-settings',
+				preSend: [checkCalendarProfile],
 			}),
 		},
 	],
@@ -369,6 +386,76 @@ export const calendarFields: INodeProperties[] = [
 		],
 	},
 
+	forVersion(
+		{
+			displayName: 'Calendar Profile',
+			name: 'calendarProfile',
+			type: 'collection',
+			placeholder: 'Add Field',
+			description:
+				"The calendar's name and details on its booking pages. Setting any field replaces the whole profile: 'Title' is required, and description, avatar, featured image and phone left out are cleared.",
+			default: {},
+			displayOptions: { show: show(['updateSharingSettings']) },
+			options: [
+				{
+					displayName: 'Avatar URL',
+					name: 'calendarAvatar',
+					description: 'Address of the profile picture shown on the booking pages',
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. https://example.com/avatar.png',
+					routing: body('calendar_data.calendar_avatar'),
+				},
+				{
+					displayName: 'Description',
+					name: 'description',
+					description: 'Text shown on the landing page',
+					type: 'string',
+					typeOptions: { rows: 3 },
+					default: '',
+					routing: body('calendar_data.description'),
+				},
+				{
+					displayName: 'Featured Image URL',
+					name: 'featuredImage',
+					description: 'Address of the banner image shown on the landing page',
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. https://example.com/banner.png',
+					routing: body('calendar_data.featured_image'),
+				},
+				{
+					displayName: 'Phone',
+					name: 'phone',
+					description: "The host's phone number, saved on their WordPress user",
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. +15555550123',
+					routing: body('calendar_data.phone'),
+				},
+				{
+					displayName: 'Time Zone',
+					name: 'timezone',
+					description:
+						"The calendar's time zone, as an IANA name. Changing it moves the weekly hours of its event types to the new zone.",
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. America/New_York',
+					routing: body('calendar_data.timezone'),
+				},
+				{
+					displayName: 'Title',
+					name: 'title',
+					description: 'The name of the calendar, shown on its booking pages',
+					type: 'string',
+					default: '',
+					routing: body('calendar_data.title'),
+				},
+			],
+		},
+		[2],
+	),
+
 	// Reorder Event Types
 	{
 		displayName: 'Event Type IDs',
@@ -513,6 +600,88 @@ export const calendarFields: INodeProperties[] = [
 				},
 			],
 		},
+		<INodeProperties[]>[
+			{
+				displayName: 'Add-Ons to Install',
+				name: 'installAddons',
+				description:
+					'Free WPManageNinja plugins to install and activate on the site with the calendar, as FluentBooking onboarding offers',
+				type: 'multiOptions',
+				options: [
+					{ name: 'FluentCart', value: 'install_fluentcart' },
+					{ name: 'FluentCRM', value: 'install_fluentcrm' },
+					{ name: 'FluentSMTP', value: 'install_fluentsmtp' },
+				],
+				default: [],
+				routing: {
+					send: {
+						type: 'body',
+						property: 'features',
+						value: '={{ Object.fromEntries($value.map(key => [key, "yes"])) }}',
+					},
+				},
+			},
+			{
+				displayName: 'Calendar Title',
+				name: 'calendarTitle',
+				description:
+					"Name of a team or event calendar, also used for its address. A host calendar takes the host's name.",
+				type: 'string',
+				default: '',
+				routing: body('calendar.title'),
+			},
+			{
+				displayName: 'Calendar Type',
+				name: 'calendarType',
+				description:
+					"The kind of calendar. Team and event calendars need 'Calendar Title' and 'Team Member User IDs'.",
+				type: 'options',
+				options: CALENDAR_TYPE_OPTIONS,
+				default: 'simple',
+				routing: body('calendar.type'),
+			},
+			{
+				displayName: 'Color',
+				name: 'color',
+				description: 'Colour of the first event type in the FluentBooking admin, as a hex code',
+				type: 'color',
+				default: '#0099ff',
+				routing: body('calendar.slot.color_schema'),
+			},
+			{
+				displayName: 'First Event Kind',
+				name: 'firstEventKind',
+				description: 'The kind of the first event type. Free FluentBooking books only Single.',
+				type: 'options',
+				options: EVENT_KIND_OPTIONS,
+				default: 'single',
+				routing: body('calendar.slot.event_type'),
+			},
+			{
+				displayName: 'Location Heading',
+				name: 'locationHeading',
+				description: "Text shown above the first event type's location on its booking page",
+				type: 'string',
+				default: '',
+				routing: body('calendar.slot.location_heading'),
+			},
+			{
+				displayName: 'Team Member User IDs',
+				name: 'teamMembers',
+				description:
+					'WordPress user IDs of the hosts of a team or event calendar, separated by commas',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 1, 13',
+				routing: {
+					send: {
+						type: 'body',
+						property: 'calendar.slot.settings.team_members',
+						value: '={{ String($value).split(",").map(s => Number(s.trim())).filter(n => n) }}',
+					},
+				},
+			},
+		],
 	),
 	{
 		displayName: 'Meeting Link',
@@ -558,20 +727,78 @@ export const calendarFields: INodeProperties[] = [
 
 	// Get Many
 	...getManyFields(show(['getAll'])),
-	...optionalFields({ displayName: 'Filters', name: 'filters', show: show(['getAll']) }, [
-		{
-			displayName: 'Search',
-			name: 'search',
-			description:
-				"Only calendars whose name, or one of whose event types' title, contains this text",
-			type: 'string',
-			default: '',
-			displayOptions: { show: show(['getAll']) },
-			routing: {
-				send: { type: 'query', property: 'query[search]', value: '={{ $value || undefined }}' },
+	...optionalFields(
+		{ displayName: 'Filters', name: 'filters', show: show(['getAll']) },
+		[
+			{
+				displayName: 'Search',
+				name: 'search',
+				description:
+					"Only calendars whose name, or one of whose event types' title, contains this text",
+				type: 'string',
+				default: '',
+				displayOptions: { show: show(['getAll']) },
+				routing: {
+					send: { type: 'query', property: 'query[search]', value: '={{ $value || undefined }}' },
+				},
 			},
+		],
+		undefined,
+		[
+			{
+				displayName: 'Calendar Type',
+				name: 'calendarType',
+				description: 'Only calendars of this kind',
+				type: 'options',
+				options: [{ name: 'All', value: 'all' }, ...CALENDAR_TYPE_OPTIONS],
+				default: 'all',
+				routing: { send: { type: 'query', property: 'query[calendarType]' } },
+			},
+		],
+	),
+
+	// Get, Get Many
+	forVersion(
+		{
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['get', 'getAll']) },
+			options: [
+				{
+					displayName: 'Include',
+					name: 'include',
+					description:
+						'Extras to return with the calendar, each under its own key. With Get Many, each item carries them.',
+					type: 'multiOptions',
+					options: [
+						{
+							name: 'Calendars and Event Types List',
+							value: 'calendar_event_lists',
+							description:
+								'Get Many only. Every host, team and event calendar with its event types, by title (calendar_event_lists).',
+						},
+						{
+							name: 'Public URL',
+							value: 'public_url',
+							description: "Get only. The address of the calendar's landing page (public_url).",
+						},
+						{
+							name: 'Settings Menu',
+							value: 'settings_menu',
+							description:
+								"Get only. The calendar's settings pages in the FluentBooking admin (settings_menu).",
+						},
+					],
+					default: [],
+					routing: { send: { type: 'query', property: 'with' } },
+				},
+			],
 		},
-	]),
+		[2],
+	),
 
 	...outputFields(
 		show(['get', 'getAll', 'reorderEventTypes', 'update']),
