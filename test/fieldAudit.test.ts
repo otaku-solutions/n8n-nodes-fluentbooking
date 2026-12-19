@@ -85,6 +85,18 @@ const ADDED: Array<[string, string, string, string]> = [
 	['eventType', 'getBookingPage', 'duration', 'duration'],
 	['eventType', 'getBookingPage', 'hostId', 'host_id'],
 	['eventType', 'get', 'include', 'with'],
+	['booking', 'create', 'asAdmin', 'source'],
+	['booking', 'create', 'customFields', 'custom_fields'],
+	['booking', 'create', 'duration', 'duration'],
+	['booking', 'create', 'hostUserId', 'host_user_id'],
+	['booking', 'create', 'recurringCount', 'recurring_count'],
+	['booking', 'create', 'status', 'status'],
+	['booking', 'changeStatus', 'refundPayment', 'refund_payment'],
+	['booking', 'changeStatus', 'updateAll', 'update_all'],
+	['booking', 'getAll', 'eventKind', 'filters[event_type]'],
+	['booking', 'export', 'eventKind', 'filters[event_type]'],
+	['booking', 'getRescheduleTimes', 'duration', 'duration'],
+	['booking', 'getRescheduleTimes', 'hostId', 'host_id'],
 ];
 
 describe('fields added by the audit', () => {
@@ -268,5 +280,36 @@ describe("event type 'Include' extras", () => {
 		}
 		expect(items[0].json).toMatchObject({ id: 4, title: 'Call', smart_codes: { texts: [] } });
 		expect(items[0].json.slug).toBeUndefined();
+	});
+});
+
+describe("booking 'Only My Bookings'", () => {
+	const preSend = (op: string) =>
+		operation('booking', op)?.routing?.send?.preSend?.at(-1) as typeof hostSchedulesToBody;
+	const get = (filters: IDataObject, typeVersion = 2) => {
+		const { ctx } = context({ filters });
+		const versioned = {
+			...ctx,
+			getNode: () => ({ ...ctx.getNode(), typeVersion }),
+		} as IExecuteSingleFunctions;
+		return preSend('getAll').call(versioned, { method: 'GET', url: '/schedules', qs: {} });
+	};
+
+	it('sends filters[author]=me', async () => {
+		expect((await get({ onlyMine: true })).qs).toEqual({ 'filters[author]': 'me' });
+	});
+
+	it('leaves a chosen calendar alone', async () => {
+		expect((await get({ onlyMine: true, calendarId: 2 })).qs).toEqual({});
+	});
+
+	it('does nothing in version 1 or when off', async () => {
+		expect((await get({ onlyMine: true }, 1)).qs).toEqual({});
+		expect((await get({})).qs).toEqual({});
+	});
+
+	it('Export has it too', () => {
+		expect(preSend('export')).toBe(preSend('getAll'));
+		expect(option('booking', 'export', 'onlyMine')).toBeDefined();
 	});
 });

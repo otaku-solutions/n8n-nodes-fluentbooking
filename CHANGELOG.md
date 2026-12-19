@@ -9,6 +9,10 @@ Field audit (2026-12-19): every operation's request fields checked against the F
 - Event Type > Set Availability: Booking Window type and dates, Date Overrides, Same Schedule for All Hosts and Host Schedules (Round Robin and Collective).
 - Event Type > Get: Include (smart codes, settings menu, calendars and event types list).
 - Event Type > Get Booking Page: Duration and Host User ID.
+- Booking > Create: Booking Form Answers (the event type's own form fields; FluentBooking refuses a booking when a required one is missing), Duration, Status (scheduled or pending), Book as Admin, Host User ID (Round Robin) and Recurring Count (Pro; required for recurring event types).
+- Booking > Change Status: Refund Payment and Update All Attendees.
+- Booking > Get Many and Export: Event Kind and Only My Bookings filters.
+- Booking > Get Reschedule Times: Duration and Host User ID.
 
 ## 0.4.0 (2026-12-08)
 
