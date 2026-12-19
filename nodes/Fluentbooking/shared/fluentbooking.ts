@@ -409,3 +409,47 @@ export const hostSchedulesToBody: PreSendAction = async function (
 	if (!Object.keys(map).length) return requestOptions;
 	return withBody(requestOptions, 'hosts_schedules', map);
 };
+
+/**
+ * preSend: a team or event calendar (Calendar > Create) needs a title and team
+ * members; without them the API answers with a slug or "Invalid Team Member" error.
+ */
+export const checkCalendarType: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const calendar = ((requestOptions.body as IDataObject | undefined)?.calendar ??
+		{}) as IDataObject;
+	if (calendar.type !== 'team' && calendar.type !== 'event') return requestOptions;
+	const slot = (calendar.slot ?? {}) as IDataObject;
+	const members = ((slot.settings as IDataObject | undefined)?.team_members ?? []) as unknown[];
+	if (!String(calendar.title ?? '').trim() || !members.length) {
+		throw new NodeOperationError(
+			this.getNode(),
+			"A team or event calendar needs 'Calendar Title' and 'Team Member User IDs'",
+			{ itemIndex: itemIndexOf(this) },
+		);
+	}
+	return requestOptions;
+};
+
+/**
+ * preSend: the sharing settings route validates `calendar_data.title` as
+ * required whenever any profile field is sent.
+ */
+export const checkCalendarProfile: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const profile = (requestOptions.body as IDataObject | undefined)?.calendar_data as
+		| IDataObject
+		| undefined;
+	if (profile && Object.keys(profile).length && !String(profile.title ?? '').trim()) {
+		throw new NodeOperationError(
+			this.getNode(),
+			"'Calendar Profile' needs a 'Title' whenever any of its fields is set",
+			{ itemIndex: itemIndexOf(this) },
+		);
+	}
+	return requestOptions;
+};

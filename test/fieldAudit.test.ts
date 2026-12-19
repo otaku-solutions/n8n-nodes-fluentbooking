@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { Fluentbooking } from '../nodes/Fluentbooking/Fluentbooking.node';
 import {
 	bookingWindowToBody,
+	checkCalendarProfile,
+	checkCalendarType,
 	dateOverridesToBody,
 	durationChoicesToBody,
 	hostSchedulesToBody,
@@ -97,6 +99,25 @@ const ADDED: Array<[string, string, string, string]> = [
 	['booking', 'export', 'eventKind', 'filters[event_type]'],
 	['booking', 'getRescheduleTimes', 'duration', 'duration'],
 	['booking', 'getRescheduleTimes', 'hostId', 'host_id'],
+	['calendar', 'getAll', 'calendarType', 'query[calendarType]'],
+	['calendar', 'getAll', 'include', 'with'],
+	['calendar', 'get', 'include', 'with'],
+	['calendar', 'create', 'installAddons', 'features'],
+	['calendar', 'create', 'calendarTitle', 'calendar.title'],
+	['calendar', 'create', 'calendarType', 'calendar.type'],
+	['calendar', 'create', 'color', 'calendar.slot.color_schema'],
+	['calendar', 'create', 'firstEventKind', 'calendar.slot.event_type'],
+	['calendar', 'create', 'locationHeading', 'calendar.slot.location_heading'],
+	['calendar', 'create', 'teamMembers', 'calendar.slot.settings.team_members'],
+	['calendar', 'updateSharingSettings', 'title', 'calendar_data.title'],
+	['calendar', 'updateSharingSettings', 'timezone', 'calendar_data.timezone'],
+	['calendar', 'updateSharingSettings', 'description', 'calendar_data.description'],
+	['calendar', 'updateSharingSettings', 'calendarAvatar', 'calendar_data.calendar_avatar'],
+	['calendar', 'updateSharingSettings', 'featuredImage', 'calendar_data.featured_image'],
+	['calendar', 'updateSharingSettings', 'phone', 'calendar_data.phone'],
+	['host', 'searchUsers', 'selectedId', 'selected_id'],
+	['coupon', 'get', 'include', 'with'],
+	['coupon', 'getAll', 'include', 'with'],
 ];
 
 describe('fields added by the audit', () => {
@@ -114,6 +135,7 @@ describe('fields added by the audit', () => {
 		],
 		['eventType', 'update', ['durationChoices']],
 		['eventType', 'setAvailability', ['bookingWindow', 'dateOverrides', 'hostSchedules']],
+		['availabilitySchedule', 'update', ['dateOverrides']],
 	])('%s > %s has %j (built by a preSend)', (resource, op, names) => {
 		for (const name of names as string[]) expect(option(resource, op, name)).toBeDefined();
 	});
@@ -311,5 +333,72 @@ describe("booking 'Only My Bookings'", () => {
 	it('Export has it too', () => {
 		expect(preSend('export')).toBe(preSend('getAll'));
 		expect(option('booking', 'export', 'onlyMine')).toBeDefined();
+	});
+});
+
+describe('calendar checks', () => {
+	const post = (b: IDataObject): IHttpRequestOptions => ({ method: 'POST', url: '/x', body: b });
+	const call = (preSend: typeof checkCalendarType, b: IDataObject) => {
+		const { ctx } = context({});
+		return preSend.call(ctx, post(b));
+	};
+
+	it('a host calendar needs nothing more', async () => {
+		await expect(call(checkCalendarType, { calendar: { type: 'simple' } })).resolves.toBeDefined();
+	});
+
+	it('a team calendar needs a title and team members', async () => {
+		await expect(call(checkCalendarType, { calendar: { type: 'team' } })).rejects.toThrow(
+			/Calendar Title/,
+		);
+		await expect(
+			call(checkCalendarType, {
+				calendar: { type: 'team', title: 'Sales', slot: { settings: { team_members: [1] } } },
+			}),
+		).resolves.toBeDefined();
+	});
+
+	it('a calendar profile needs a title', async () => {
+		await expect(call(checkCalendarProfile, {})).resolves.toBeDefined();
+		await expect(
+			call(checkCalendarProfile, { calendar_data: { phone: '+15555550123' } }),
+		).rejects.toThrow(/Title/);
+		await expect(
+			call(checkCalendarProfile, { calendar_data: { title: 'Jane' } }),
+		).resolves.toBeDefined();
+	});
+
+	it('Create sends the fixed values only as defaults', async () => {
+		const create = operation('calendar', 'create');
+		const first = create?.routing?.send?.preSend?.[1] as typeof checkCalendarType;
+		const { ctx } = context({});
+		const options = await first.call(
+			ctx,
+			post({ calendar: { type: 'team', slot: { event_type: 'round_robin' } } }),
+		);
+		expect(body(options).calendar).toMatchObject({
+			type: 'team',
+			slot: { event_type: 'round_robin', schedule_type: 'weekly_schedules' },
+		});
+	});
+});
+
+describe("'Include' on lists", () => {
+	it('copies the extras onto each item', async () => {
+		const getAll = operation('coupon', 'getAll');
+		const steps = getAll?.routing?.output?.postReceive as PostReceiveAction[];
+		const { ctx } = context({});
+		let items = [
+			{
+				json: { coupons: [{ id: 1 }, { id: 2 }], event_lists: [{ label: 'Jane' }] } as IDataObject,
+			},
+		];
+		for (const step of steps.slice(1)) {
+			items = await (
+				step as (this: IExecuteSingleFunctions, i: typeof items) => Promise<typeof items>
+			).call(ctx, items);
+		}
+		expect(items).toHaveLength(2);
+		expect(items[1].json).toEqual({ id: 2, event_lists: [{ label: 'Jane' }] });
 	});
 });

@@ -13,6 +13,12 @@ Field audit (2026-12-19): every operation's request fields checked against the F
 - Booking > Change Status: Refund Payment and Update All Attendees.
 - Booking > Get Many and Export: Event Kind and Only My Bookings filters.
 - Booking > Get Reschedule Times: Duration and Host User ID.
+- Calendar > Create: Calendar Type (host, team or event), Calendar Title, Team Member User IDs, First Event Kind, Color, Location Heading, Add-Ons to Install (FluentCRM, FluentSMTP, FluentCart, as the onboarding offers).
+- Calendar > Get and Get Many: Include (settings menu and landing page URL on Get, calendars and event types list on Get Many); Get Many also filters by Calendar Type.
+- Calendar > Update Sharing Settings: Calendar Profile (title, time zone, description, avatar, featured image, phone).
+- Availability Schedule > Update: Date Overrides. Before, an update always removed the schedule's overrides.
+- Host > Search Users: Also Include User ID.
+- Coupon > Get and Get Many: Include (calendars and event types list).
 
 ## 0.4.0 (2026-12-08)
 
